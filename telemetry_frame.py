@@ -2,7 +2,7 @@
 telemetry_frame.py - parser + terminal monitor for the STM32 -> PC telemetry frame.
 
 Must match TelemetryPacket_t in pc_telemetry.h (little endian, packed).
-Set HAS_VERSION = True if the struct has the `version` byte (164 B variant).
+Set HAS_VERSION = True if the struct has the `version` byte (v4 and v5: no `flags`; v6: + `flags` byte).
 
 Usage:
   python telemetry_frame.py /dev/ttyACM0                 # events + 1 s summary (default)
@@ -17,8 +17,8 @@ import struct
 import time
 
 START_BYTE = 0xCC
-HAS_VERSION = True     # True -> frame has a `version` byte after startByte (164 B)
-VERSION = 5
+HAS_VERSION = True     # True -> frame has a `version` byte after startByte
+VERSION = 6            # 6: + flags byte before the checksum (button, imu_ok; step 16.8)
 
 # ------------------------------------------------------------------------------------------
 # Frame layout: (section, [(name, struct format), ...]) in the exact order of the C struct
@@ -43,13 +43,14 @@ _SECTIONS = [
     ("controller", [("position_output", "f"), ("velocity_output", "f"), ("pitch_setpoint", "f"),
                     ("pitch_output", "f"), ("yaw_output","f"), ("i_position", "f"), ("i_velocity", "f"), ("i_pitch", "f")]),
     ("output", [("out_l", "f"), ("out_r", "f")]),
+    ("flags", [("flags", "B")]),          # bit 0 button, bit 1 imu_ok (v6)
     ("tail", [("checksum", "B")]),
 ]
 _FIELDS = [fld for _, flds in _SECTIONS for fld in flds]
 NAMES = [n for n, _ in _FIELDS]
 _STRUCT = struct.Struct("<" + "".join(f for _, f in _FIELDS))
 FRAME_SIZE = _STRUCT.size
-EXPECTED_SIZE = 168 if HAS_VERSION else 167
+EXPECTED_SIZE = 169 if HAS_VERSION else 168
 assert FRAME_SIZE == EXPECTED_SIZE, f"parser layout is {FRAME_SIZE} B, C struct is {EXPECTED_SIZE} B"
 
 # ------------------------------------------------------------------------------------------
