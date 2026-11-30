@@ -18,7 +18,7 @@ import time
 
 START_BYTE = 0xCC
 HAS_VERSION = True     # True -> frame has a `version` byte after startByte
-VERSION = 6            # 6: + flags byte before the checksum (button, imu_ok; step 16.8)
+VERSION = 8            # 
 
 # ------------------------------------------------------------------------------------------
 # Frame layout: (section, [(name, struct format), ...]) in the exact order of the C struct
@@ -39,18 +39,18 @@ _SECTIONS = [
                   ("position", "f"), ("velocity", "f"), ("left_wheel_pos", "f"), ("right_wheel_pos", "f")]),
     ("wheels", [("mot1_vel", "f"), ("mot2_vel", "f"), ("mot1_A", "f"), ("mot2_A", "f")]),
     ("target", [("target_pitch", "f"), ("target_yaw", "f"), ("target_position", "f"),
-                ("target_velocity", "f")]),
+                ("target_velocity", "f"), ("target_yaw_rate", "f")]),
     ("controller", [("position_output", "f"), ("velocity_output", "f"), ("pitch_setpoint", "f"),
                     ("pitch_output", "f"), ("yaw_output","f"), ("i_position", "f"), ("i_velocity", "f"), ("i_pitch", "f")]),
     ("output", [("out_l", "f"), ("out_r", "f")]),
-    ("flags", [("flags", "B")]),          # bit 0 button, bit 1 imu_ok (v6)
+    ("flags", [("flags", "B"), ("pc_ack_seq", "B")]), # flags: bit 0 button, bit 1 imu_ok (v6); ack (v8)
     ("tail", [("checksum", "B")]),
 ]
 _FIELDS = [fld for _, flds in _SECTIONS for fld in flds]
 NAMES = [n for n, _ in _FIELDS]
 _STRUCT = struct.Struct("<" + "".join(f for _, f in _FIELDS))
 FRAME_SIZE = _STRUCT.size
-EXPECTED_SIZE = 169 if HAS_VERSION else 168
+EXPECTED_SIZE = 174 if HAS_VERSION else 173
 assert FRAME_SIZE == EXPECTED_SIZE, f"parser layout is {FRAME_SIZE} B, C struct is {EXPECTED_SIZE} B"
 
 # ------------------------------------------------------------------------------------------
@@ -91,11 +91,13 @@ def err_name(v):
 # Frame parsing
 # ------------------------------------------------------------------------------------------
 def checksum(frame: bytes) -> int:
-    """XOR of all bytes except the last one (same as calculate_checksum() in the firmware)."""
-    c = 0
-    for b in frame[:-1]:
-        c ^= b
-    return c
+    """CRC-8 (poly 0x07, init 0) of all bytes except the last one, as calculate_checksum() in motor_frames.c (v7)."""
+    crc = 0
+    for x in frame[:-1]:
+        crc ^= x
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x07) & 0xFF if crc & 0x80 else (crc << 1) & 0xFF
+    return crc
 
 
 def parse_frame(frame: bytes) -> dict:
